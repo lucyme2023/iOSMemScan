@@ -237,7 +237,25 @@ self.targetTask = task;
         }
         self.taskConnected = YES;
     }
-    
+    if (self.targetPid == getpid()) {
+    char source[] = "IOS_TEST_123456";
+    char buffer[sizeof(source)] = {0};
+    vm_size_t readSize = 0;
+
+    kern_return_t ret = vm_read_overwrite(
+        mach_task_self(),
+        (vm_address_t)source,
+        sizeof(source),
+        (vm_address_t)buffer,
+        &readSize
+    );
+
+    [self showAlert:@"内存自检"
+        message:[NSString stringWithFormat:
+            @"返回码：%d\n读取字节：%lu",
+            (int)ret, (unsigned long)readSize]];
+    return;
+}
     [self.results removeAllObjects];
     [self.resultsTableView reloadData];
     self.isScanning = YES;
