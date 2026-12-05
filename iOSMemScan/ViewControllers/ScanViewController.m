@@ -227,7 +227,8 @@
 kern_return_t kr = get_task_for_pid(self.targetPid, &task);
 self.targetTask = task;
         if (kr != KERN_SUCCESS) {
-            [self showAlert:@"连接失败" message:@"无法连接到目标进程，请确认进程仍在运行"];
+            [self showAlert:@"连接失败"
+                  message:[NSString stringWithFormat:@"连接失败\n错误码：%d\n目标PID：%d", (int)kr, (int)self.targetPid]];
             return;
         }
         self.taskConnected = YES;
