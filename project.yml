@@ -23,10 +23,6 @@ targets:
     deploymentTarget: "15.0"
     info:
       path: iOSMemScan/Resources/Info.plist
-    entitlements:
-      path: iOSMemScan/Resources/Entitlements.plist
-      # 不让 Entitlements 加入 Copy Bundle Resources
-      destination: none
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.memscan.ios
