@@ -49,6 +49,6 @@ targets:
           - "build"
           - ".build"
     dependencies:
-      - framework: Foundation.framework
-      - framework: UIKit.framework
-      - framework: CoreFoundation.framework
+            - sdk: Foundation.framework
+            - sdk: UIKit.framework
+            - sdk: CoreFoundation.framework
