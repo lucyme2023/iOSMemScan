@@ -252,8 +252,11 @@ self.targetTask = task;
 
     [self showAlert:@"内存自检"
         message:[NSString stringWithFormat:
-            @"返回码：%d\n读取字节：%lu",
-            (int)ret, (unsigned long)readSize]];
+            @"返回码：%d\n读取字节：%lu\n读取内容：%s\n匹配结果：%@",
+            (int)ret,
+            (unsigned long)readSize,
+            buffer,
+            strcmp(source, buffer) == 0 ? @"成功" : @"失败"]];
     return;
 }
     [self.results removeAllObjects];
