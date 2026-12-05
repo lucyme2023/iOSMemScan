@@ -11,7 +11,7 @@
 #include <string.h>
 #include <ctype.h>
 #include <sys/sysctl.h>
-#include <mach/mach_vm.h>
+#include <mach/vm_region.h>
 #include <mach/vm_map.h>
 
 #pragma mark - 进程操作实现
@@ -107,14 +107,14 @@ kern_return_t get_memory_regions(task_t task, MemoryRegion **regions, uint32_t *
     if (!region_array) return KERN_RESOURCE_SHORTAGE;
 
     uint32_t region_count = 0;
-    mach_vm_address_t address = 0;
-    mach_vm_size_t size = 0;
+    vm_address_t address = 0;
+    vm_size_t size = 0;
     natural_t depth = 0;
     struct vm_region_submap_info_64 info;
     mach_msg_type_number_t info_count = VM_REGION_SUBMAP_INFO_COUNT_64;
 
     while (true) {
-        kern_return_t kr = mach_vm_region_recurse(task, &address, &size, &depth,
+        kern_return_t kr = vm_region_recurse_64(task, &address, &size, &depth,
                                                    (vm_region_recurse_info_t)&info, &info_count);
         if (kr != KERN_SUCCESS) {
             if (kr == KERN_NO_SPACE) break;
@@ -142,7 +142,9 @@ kern_return_t get_memory_regions(task_t task, MemoryRegion **regions, uint32_t *
         region->end_addr = address + size;
         region->size = size;
         region->protection = info.protection;
-        region->is_shared = info.is_shared;
+        region->is_shared = (info.share_mode == SM_SHARED ||
+                     info.share_mode == SM_TRUESHARED ||
+                     info.share_mode == SM_SHARED_ALIASED);
         // iOS SDK 没有 is_mapped_file_share 字段
         region->is_mapped = 0;
         region->region_type = '?';
