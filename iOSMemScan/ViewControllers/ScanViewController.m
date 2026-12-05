@@ -224,7 +224,11 @@
     if (!self.taskConnected || self.targetTask == MACH_PORT_NULL) {
         // 尝试重新连接
         mach_port_t task = MACH_PORT_NULL;
-kern_return_t kr = get_task_for_pid(self.targetPid, &task);
+kern_return_t kr = KERN_FAILURE;
+if (self.targetPid == getpid()) {
+    task = mach_task_self();
+    kr = KERN_SUCCESS;
+}
 self.targetTask = task;
         if (kr != KERN_SUCCESS) {
             [self showAlert:@"连接失败"
