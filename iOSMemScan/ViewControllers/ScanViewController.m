@@ -76,7 +76,10 @@
     self.view.backgroundColor = [UIColor blackColor];
     
     [self setupUI];
-    
+    if (self.targetPid == getpid()) {
+    self.targetTask = mach_task_self();
+    self.taskConnected = YES;
+}
     // 显示任务连接状态
     if (!self.taskConnected) {
         [self showAlert:@"连接失败"
