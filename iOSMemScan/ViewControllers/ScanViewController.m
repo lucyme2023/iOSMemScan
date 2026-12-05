@@ -49,15 +49,20 @@
         _isScanning = NO;
         _taskConnected = NO;
         
-        // 尝试连接目标进程
-        kern_return_t kr = get_task_for_pid(pid, &_targetTask);
-        _taskConnected = (kr == KERN_SUCCESS);
+        if (pid == getpid()) {
+    _targetTask = mach_task_self();
+    _taskConnected = YES;
+} else {
+    _targetTask = MACH_PORT_NULL;
+    _taskConnected = NO;
+}
     }
     return self;
 }
 
 - (void)dealloc {
-    if (_targetTask != MACH_PORT_NULL) {
+    if (_targetTask != MACH_PORT_NULL &&
+        _targetPid != getpid()) {
         release_task(_targetTask);
     }
 }
