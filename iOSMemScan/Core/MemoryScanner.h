@@ -10,6 +10,7 @@
 #define MemoryScanner_h
 
 #include <stdio.h>
+#include <sys/types.h>
 #include <stdint.h>
 #include <stdbool.h>
 #include <mach/mach.h>
