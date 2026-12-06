@@ -10,6 +10,8 @@
 #include <stdlib.h>
 #include <string.h>
 #include <ctype.h>
+#include <stdint.h>
+#include <CoreFoundation/CoreFoundation.h>
 #include <sys/sysctl.h>
 #include <mach/vm_region.h>
 #include <mach/vm_map.h>
@@ -231,9 +233,16 @@ ScanResultSet scan_process_memory(task_t task,
                                   uint32_t max_results,
                                   const char *region_filter) {
     ScanResultSet result = { NULL, 0, 0, NULL };
-    if (!target_string || strlen(target_string) == 0) return result;
+    if (task != mach_task_self() || !target_string || strlen(target_string) == 0) return result;
 
     size_t target_len = strlen(target_string);
+    bool ascii_only = true;
+    for (size_t i = 0; i < target_len; ++i) {
+        if ((unsigned char)target_string[i] >= 0x80) {
+            ascii_only = false;
+            break;
+        }
+    }
     result.searched_string = (char *)malloc(target_len + 1);
     if (!result.searched_string) return result;
     strncpy(result.searched_string, target_string, target_len);
@@ -242,13 +251,28 @@ ScanResultSet scan_process_memory(task_t task,
     uint8_t *unicode_pattern = NULL;
     size_t unicode_pattern_len = 0;
     if (match_unicode) {
-        unicode_pattern_len = target_len * 2;
-        unicode_pattern = (uint8_t *)malloc(unicode_pattern_len);
-        if (unicode_pattern) {
-            for (size_t i = 0; i < target_len; i++) {
-                unicode_pattern[i * 2] = (uint8_t)target_string[i];
-                unicode_pattern[i * 2 + 1] = 0x00;
+        CFStringRef text = CFStringCreateWithCString(
+            kCFAllocatorDefault, target_string, kCFStringEncodingUTF8);
+        if (text) {
+            CFIndex units = CFStringGetLength(text);
+            CFIndex max_bytes = CFStringGetMaximumSizeForEncoding(
+                units, kCFStringEncodingUTF16LE);
+            if (units > 0 && max_bytes > 0) {
+                unicode_pattern = (uint8_t *)malloc((size_t)max_bytes);
+                if (unicode_pattern) {
+                    CFIndex used = 0;
+                    CFIndex converted = CFStringGetBytes(
+                        text, CFRangeMake(0, units), kCFStringEncodingUTF16LE,
+                        0, false, unicode_pattern, max_bytes, &used);
+                    if (converted == units && used > 0) {
+                        unicode_pattern_len = (size_t)used;
+                    } else {
+                        free(unicode_pattern);
+                        unicode_pattern = NULL;
+                    }
+                }
             }
+            CFRelease(text);
         }
     }
 
@@ -288,7 +312,8 @@ while (task == mach_task_self() &&
         continue;
     }
 
-    if (vm_size == 0) break;
+    if (vm_size == 0 || (mach_vm_address_t)vm_addr < address ||
+        (mach_vm_size_t)vm_size > UINT64_MAX - (mach_vm_address_t)vm_addr) break;
 
     address = (mach_vm_address_t)vm_addr;
     size = (mach_vm_size_t)vm_size;
@@ -333,7 +358,7 @@ while (task == mach_task_self() &&
 
             if (match_unicode && unicode_pattern) {
                 if (find_string_in_buffer(buffer, buf_len, (const char *)unicode_pattern,
-                                          unicode_pattern_len, case_sensitive,
+                                          unicode_pattern_len, case_sensitive || !ascii_only,
                                           current_addr, &found_addr, &found_offset)) {
                     add_result(&result, found_addr, buffer, found_offset, buf_len);
                     if (max_results > 0 && result.count >= max_results) { free(buffer); free(unicode_pattern); return result; }
