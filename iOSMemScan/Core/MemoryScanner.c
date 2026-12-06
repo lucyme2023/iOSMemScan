@@ -263,20 +263,35 @@ ScanResultSet scan_process_memory(task_t task,
     uint8_t *buffer = (uint8_t *)malloc((size_t)READ_SIZE);
     if (!buffer) { free(unicode_pattern); return result; }
 
-    while (true) {
-        vm_address_t vm_addr = (vm_address_t)address;
-        vm_size_t vm_size = 0;
-        natural_t depth = 0;
-        struct vm_region_submap_info_64 info;
-        mach_msg_type_number_t info_count = VM_REGION_SUBMAP_INFO_COUNT_64;
+    natural_t depth = 0;
+uint32_t iterations = 0;
 
-        kern_return_t kr = vm_region_recurse_64(target_map, &vm_addr, &vm_size, &depth,
-                                                 (vm_region_recurse_info_t)&info, &info_count);
-        if (kr != KERN_SUCCESS) { if (kr == KERN_NO_SPACE) break; break; }
-        if (info.is_submap) { depth++; continue; }
+while (task == mach_task_self() &&
+       iterations++ < 4096) {
+    vm_address_t vm_addr = (vm_address_t)address;
+    vm_size_t vm_size = 0;
+    struct vm_region_submap_info_64 info;
+    mach_msg_type_number_t info_count =
+        VM_REGION_SUBMAP_INFO_COUNT_64;
 
+    kern_return_t kr = vm_region_recurse_64(
+        target_map, &vm_addr, &vm_size, &depth,
+        (vm_region_recurse_info_t)&info,
+        &info_count);
+
+    if (kr != KERN_SUCCESS) break;
+
+    if (info.is_submap) {
+        if (depth >= 64) break;
         address = (mach_vm_address_t)vm_addr;
-        size = (mach_vm_size_t)vm_size;
+        depth++;
+        continue;
+    }
+
+    if (vm_size == 0) break;
+
+    address = (mach_vm_address_t)vm_addr;
+    size = (mach_vm_size_t)vm_size;
 
         // 区域过滤器
         bool pass_region = true;
@@ -294,7 +309,8 @@ ScanResultSet scan_process_memory(task_t task,
         if (!pass_region) { address += size; depth = 0; info_count = VM_REGION_SUBMAP_INFO_COUNT_64; continue; }
 
         mach_vm_address_t current_addr = address;
-        mach_vm_size_t remaining = size;
+        mach_vm_size_t remaining =
+    size > 65536 ? 65536 : size;
 
         while (remaining > 0) {
             mach_vm_size_t read_size = (remaining < READ_SIZE) ? remaining : READ_SIZE;
