@@ -32,6 +32,9 @@
 @property (nonatomic, strong) NSMutableArray<NSDictionary *> *results;
 @property (nonatomic, assign) BOOL isScanning;
 @property (nonatomic, assign) BOOL taskConnected;
+@property (nonatomic, copy) NSString *lastSearchString;
+
+- (void)dismissSearchKeyboard;
 
 @end
 
@@ -50,12 +53,9 @@
         _taskConnected = NO;
         
         if (pid == getpid()) {
-    _targetTask = mach_task_self();
-    _taskConnected = YES;
-} else {
-    _targetTask = MACH_PORT_NULL;
-    _taskConnected = NO;
-}
+            _targetTask = mach_task_self();
+            _taskConnected = YES;
+        }
     }
     return self;
 }
@@ -76,20 +76,18 @@
     self.view.backgroundColor = [UIColor blackColor];
     
     [self setupUI];
-    if (self.targetPid == getpid()) {
-    self.targetTask = mach_task_self();
-    self.taskConnected = YES;
-}
-    // 显示任务连接状态
-    if (!self.taskConnected) {
-        [self showAlert:@"连接失败"
-                message:[NSString stringWithFormat:@"无法连接到进程 %@ (PID: %d)。\n\n"
-                         "可能的原因：\n"
-                         "1. 进程已退出\n"
-                         "2. 权限不足\n"
-                         "3. 需要 TrollStore 安装",
-                         self.targetProcessName, self.targetPid]];
+    if (self.targetPid != getpid()) {
+        self.statusLabel.text = @"仅支持自身扫描";
+        self.searchButton.enabled = NO;
+        self.searchField.enabled = NO;
+        [self showAlert:@"自身扫描测试版"
+                message:@"此版本仅支持扫描 iOSMemScan 自身，不会尝试连接其他进程。"];
     }
+}
+
+- (void)viewWillDisappear:(BOOL)animated {
+    [super viewWillDisappear:animated];
+    [self dismissSearchKeyboard];
 }
 
 - (void)viewDidLayoutSubviews {
@@ -145,6 +143,15 @@
     self.searchField.autocapitalizationType = UITextAutocapitalizationTypeNone;
     self.searchField.returnKeyType = UIReturnKeySearch;
     self.searchField.delegate = self;
+    // 键盘工具栏：允许手动收起键盘，不触发搜索。
+    UIToolbar *keyboardToolbar = [[UIToolbar alloc] initWithFrame:CGRectMake(0, 0, self.view.bounds.size.width, 44)];
+    keyboardToolbar.autoresizingMask = UIViewAutoresizingFlexibleWidth;
+    UIBarButtonItem *flexibleSpace = [[UIBarButtonItem alloc]
+        initWithBarButtonSystemItem:UIBarButtonSystemItemFlexibleSpace target:nil action:nil];
+    UIBarButtonItem *doneItem = [[UIBarButtonItem alloc]
+        initWithTitle:@"完成" style:UIBarButtonItemStyleDone target:self action:@selector(dismissSearchKeyboard)];
+    keyboardToolbar.items = @[flexibleSpace, doneItem];
+    self.searchField.inputAccessoryView = keyboardToolbar;
     self.searchField.clearButtonMode = UITextFieldViewModeWhileEditing;
     self.searchField.leftView = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 8, 0)];
     self.searchField.leftViewMode = UITextFieldViewModeAlways;
@@ -208,6 +215,7 @@
     self.resultsTableView.separatorColor = [UIColor colorWithWhite:0.2 alpha:1.0];
     self.resultsTableView.rowHeight = UITableViewAutomaticDimension;
     self.resultsTableView.estimatedRowHeight = 80;
+    self.resultsTableView.keyboardDismissMode = UIScrollViewKeyboardDismissModeOnDrag;
     [self.view addSubview:self.resultsTableView];
     
     // 加载指示器
@@ -221,6 +229,7 @@
 #pragma mark - 扫描操作
 
 - (void)startScan {
+    [self dismissSearchKeyboard];
     if (self.isScanning) return;
     
     NSString *searchString = self.searchField.text;
@@ -229,23 +238,20 @@
         return;
     }
     
-    if (!self.taskConnected || self.targetTask == MACH_PORT_NULL) {
-        // 尝试重新连接
-        mach_port_t task = MACH_PORT_NULL;
-kern_return_t kr = KERN_FAILURE;
-if (self.targetPid == getpid()) {
-    task = mach_task_self();
-    kr = KERN_SUCCESS;
-}
-self.targetTask = task;
-        if (kr != KERN_SUCCESS) {
-            [self showAlert:@"连接失败"
-                  message:[NSString stringWithFormat:@"连接失败\n错误码：%d\n目标PID：%d", (int)kr, (int)self.targetPid]];
-            return;
-        }
-        self.taskConnected = YES;
+    if (self.targetPid != getpid()) {
+        [self showAlert:@"自身扫描测试版" message:@"请选择 iOSMemScan 自身进程。"];
+        return;
     }
-    
+    self.targetTask = mach_task_self();
+    self.taskConnected = YES;
+    self.lastSearchString = [searchString copy];
+    self.clearButton.enabled = NO;
+    self.exportButton.enabled = NO;
+    self.searchField.enabled = NO;
+    self.encodingControl.enabled = NO;
+    self.caseControl.enabled = NO;
+    self.regionControl.enabled = NO;
+
     [self.results removeAllObjects];
     [self.resultsTableView reloadData];
     self.isScanning = YES;
@@ -268,23 +274,18 @@ self.targetTask = task;
         case 2: regionFilter = 'T'; break; // 文本段
     }
     
-    const char *filterPtr = (regionFilter != 0) ? &regionFilter : NULL;
-    
-    // 复制字符串确保安全
-    const char *cString = [searchString UTF8String];
-    char *searchCopy = strdup(cString ? cString : "");
-    
+    NSString *query = [searchString copy];
     dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_BACKGROUND, 0), ^{
-        // 执行扫描
-        ScanResultSet scanResult = scan_process_memory(self.targetTask,
-                                                       searchCopy,
+        char localFilter = regionFilter;
+        const char *filterPtr = localFilter != 0 ? &localFilter : NULL;
+        const char *cString = [query UTF8String];
+        ScanResultSet scanResult = scan_process_memory(mach_task_self(),
+                                                       cString,
                                                        caseSensitive,
                                                        matchUnicode,
                                                        maxResults,
                                                        filterPtr);
-        
-        free(searchCopy);
-        
+
         // 将 C 结果转换为 NSArray
         NSMutableArray *resultArray = [NSMutableArray array];
         if (scanResult.items && scanResult.count > 0) {
@@ -324,14 +325,21 @@ self.targetTask = task;
             
             self.isScanning = NO;
             self.searchButton.enabled = YES;
+            self.searchField.enabled = YES;
+            self.encodingControl.enabled = YES;
+            self.caseControl.enabled = YES;
+            self.regionControl.enabled = YES;
+            self.clearButton.enabled = YES;
+            self.exportButton.enabled = (self.results.count > 0);
             [self.searchButton setTitle:@"搜索" forState:UIControlStateNormal];
             [self.spinner stopAnimating];
+            [self dismissSearchKeyboard];
             
-            self.statusLabel.text = [NSString stringWithFormat:@"找到 %lu 个匹配结果",
+            self.statusLabel.text = [NSString stringWithFormat:@"有限扫描：%lu 个匹配",
                                      (unsigned long)self.results.count];
             
             if (self.results.count == 0) {
-                [self showAlert:@"扫描完成" message:@"未找到匹配结果"];
+                [self showAlert:@"扫描完成" message:@"本次有限范围内未找到匹配，不代表整个进程不存在该字符串。"];
             }
         });
     });
@@ -340,12 +348,17 @@ self.targetTask = task;
 #pragma mark - 结果操作
 
 - (void)clearResults {
+    [self dismissSearchKeyboard];
+    if (self.isScanning) return;
     [self.results removeAllObjects];
+    self.lastSearchString = nil;
+    self.exportButton.enabled = NO;
     [self.resultsTableView reloadData];
     self.statusLabel.text = @"已清除";
 }
 
 - (void)exportResults {
+    [self dismissSearchKeyboard];
     if (self.results.count == 0) {
         [self showAlert:@"提示" message:@"没有结果可导出"];
         return;
@@ -355,7 +368,8 @@ self.targetTask = task;
     NSMutableDictionary *jsonDict = [NSMutableDictionary dictionary];
     jsonDict[@"target_pid"] = @(self.targetPid);
     jsonDict[@"target_process"] = self.targetProcessName ?: @"";
-    jsonDict[@"search_string"] = self.searchField.text ?: @"";
+    jsonDict[@"search_string"] = self.lastSearchString ?: @"";
+    jsonDict[@"scan_scope"] = @"self_limited";
     jsonDict[@"result_count"] = @(self.results.count);
     
     NSMutableArray *resultsArray = [NSMutableArray array];
@@ -395,10 +409,13 @@ self.targetTask = task;
 
 #pragma mark - UITextField 委托
 
+- (void)dismissSearchKeyboard {
+    [self.view endEditing:YES];
+}
+
 - (BOOL)textFieldShouldReturn:(UITextField *)textField {
-    [textField resignFirstResponder];
     [self startScan];
-    return YES;
+    return NO;
 }
 
 #pragma mark - 辅助方法
@@ -453,6 +470,7 @@ self.targetTask = task;
 }
 
 - (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)indexPath {
+    [self dismissSearchKeyboard];
     [tableView deselectRowAtIndexPath:indexPath animated:YES];
     
     NSDictionary *item = self.results[indexPath.row];
